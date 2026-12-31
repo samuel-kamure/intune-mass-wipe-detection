@@ -1,0 +1,12 @@
+// Title:   Discover Intune audit operation names
+// Author:  Samuel Kamure (XorMeIn)
+// Purpose: List every OperationName your tenant writes to IntuneAuditLogs, so the
+//          wipe detection below can be matched to real values.
+// Source:  IntuneAuditLogs (Intune diagnostic setting -> AuditLogs -> Log Analytics)
+// Status:  Run against a live workspace on 31 Dec 2026; it returned real events (Create ClientCertificate, Patch ManagedDevice). Wipe operation names will appear after the first real wipe in your tenant.
+//          Live check 31 Dec 2026: ResultType is "Success" on real events, so the filter in 02 matches.
+
+IntuneAuditLogs
+| where TimeGenerated > ago(30d)
+| summarize Events = count() by OperationName
+| order by Events desc
