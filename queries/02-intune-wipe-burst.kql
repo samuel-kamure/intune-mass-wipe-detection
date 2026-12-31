@@ -1,0 +1,39 @@
+// Title:   Burst of Intune device wipes, retires or deletes from one actor
+// Author:  Samuel Kamure (XorMeIn)
+// MITRE:   T1561.001 Disk Content Wipe (technique used by the public Splunk
+//          detection "Microsoft Intune Bulk Wipe" that this query is modelled on)
+// Source:  IntuneAuditLogs (Intune diagnostic setting -> AuditLogs -> Log Analytics)
+// Status:  Parsing checked against live Intune audit events: Properties, the Actor
+//          object and the TargetObjectIds array all parse, and device counting works.
+//          The wipe operation names are matched by pattern, not yet seen in a live
+//          wipe event. Confirm yours with 01-discover-intune-operation-names.kql
+//          after the first real wipe, then tighten WipeOps.
+// Notes:   - Identity is always "See Actor details in properties"; the actor lives
+//            inside Properties.Actor, so this query parses it from there.
+//          - Events run by the Intune service itself show the application name as
+//            the actor. Review them before excluding anything.
+// Tuning:  Baseline wipes per actor for 30 days and alert on a multiple of that
+//          baseline instead of a fixed threshold. Helpdesk reprovisioning produces
+//          legitimate wipes.
+
+let Lookback  = 1d;
+let BinSize   = 1h;
+let Threshold = 5;                              // devices per actor per bin
+let WipeOps   = dynamic(["wipe", "retire", "delete"]);
+IntuneAuditLogs
+| where TimeGenerated > ago(Lookback)
+| where OperationName has "ManagedDevice" and OperationName has_any (WipeOps)
+| where ResultType == "Success"
+| extend P = parse_json(Properties)
+| extend A = parse_json(tostring(P.Actor))
+| extend Actor = coalesce(tostring(A.UPN), tostring(A.UserPrincipalName),
+                          tostring(A.Name), tostring(A.ObjectId),
+                          tostring(A.ApplicationName))
+| mv-expand Target = parse_json(tostring(P.TargetObjectIds))
+| summarize Devices    = dcount(tostring(Target)),
+            Operations = make_set(OperationName),
+            FirstSeen  = min(TimeGenerated),
+            LastSeen   = max(TimeGenerated)
+    by Actor, ActorType = tostring(A.ActorType), Hour = bin(TimeGenerated, BinSize)
+| where Devices >= Threshold
+| order by Devices desc
