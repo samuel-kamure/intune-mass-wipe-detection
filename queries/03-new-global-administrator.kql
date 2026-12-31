@@ -1,0 +1,17 @@
+// Title:   New Global Administrator role assignment
+// Author:  Samuel Kamure (XorMeIn)
+// MITRE:   T1098.003 Account Manipulation: Additional Cloud Roles
+// Source:  AuditLogs (Microsoft Entra audit logs sent to Log Analytics)
+// Status:  Syntax and schema are valid; not yet checked against a real role-assignment event. Test in a lab (assign a role to a test account) before you deploy.
+// Tuning:  Exclude your break-glass accounts here and alert on them separately,
+//          because any use of them is itself an incident. The role name is matched
+//          against the raw TargetResources JSON, which is crude but survives schema
+//          changes. Tighten it once you have seen real events.
+
+AuditLogs
+| where TimeGenerated > ago(1d)
+| where OperationName in ("Add member to role", "Add eligible member to role")
+| where tostring(TargetResources) has "Global Administrator"
+| extend Actor = tostring(InitiatedBy.user.userPrincipalName)
+| extend Target = tostring(TargetResources[0].userPrincipalName)
+| project TimeGenerated, OperationName, Actor, Target, Result
