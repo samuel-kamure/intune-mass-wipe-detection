@@ -1,0 +1,43 @@
+// Title:   Logic test for the wipe-burst query (synthetic events)
+// Author:  Samuel Kamure (XorMeIn)
+// Purpose: Run the same pipeline as 02-intune-wipe-burst.kql against made-up events
+//          with the same JSON shape as IntuneAuditLogs.Properties. Touches no real data.
+// Expect:  Exactly ONE row: lab.admin@example.test, Devices = 6.
+//          - the first actor hits 7 targets, but dev-1 appears twice          -> 6 distinct devices
+//          - the "Patch ManagedDevice" row is not a wipe                     -> ignored
+//          - a second actor with 2 devices                                   -> below threshold
+//          - a third actor with 6 devices but ResultType Failure             -> excluded
+// Limit:   Proves the logic only. It does not prove the real operation names or the
+//          real actor field names; check those with 04-check-live-fields.kql.
+let Base = bin(now(), 1h) - 1h;
+let Events = datatable(Mins:int, OperationName:string, ResultType:string, Properties:string)
+[
+  5,  "wipe ManagedDevice",  "Success", '{"Actor":{"ActorType":1,"UPN":"lab.admin@example.test"},"TargetObjectIds":["dev-1","dev-2"]}',
+  10,  "wipe ManagedDevice",  "Success", '{"Actor":{"ActorType":1,"UPN":"lab.admin@example.test"},"TargetObjectIds":["dev-3","dev-4"]}',
+  15,  "wipe ManagedDevice",  "Success", '{"Actor":{"ActorType":1,"UPN":"lab.admin@example.test"},"TargetObjectIds":["dev-5","dev-6","dev-1"]}',
+  20,  "wipe ManagedDevice",  "Success", '{"Actor":{"ActorType":1,"UPN":"other.admin@example.test"},"TargetObjectIds":["dev-7","dev-8"]}',
+  25,  "wipe ManagedDevice",  "Failure", '{"Actor":{"ActorType":1,"UPN":"failed.admin@example.test"},"TargetObjectIds":["f-1","f-2","f-3","f-4","f-5","f-6"]}',
+  30,  "Patch ManagedDevice", "Success", '{"Actor":{"ActorType":1,"UPN":"lab.admin@example.test"},"TargetObjectIds":["dev-9","dev-10"]}'
+]
+| extend TimeGenerated = Base + Mins * 1m;
+let Lookback  = 1d;
+let BinSize   = 1h;
+let Threshold = 5;
+let WipeOps   = dynamic(["wipe", "retire", "delete"]);
+Events
+| where TimeGenerated > ago(Lookback)
+| where OperationName has "ManagedDevice" and OperationName has_any (WipeOps)
+| where ResultType == "Success"
+| extend P = parse_json(Properties)
+| extend A = parse_json(tostring(P.Actor))
+| extend Actor = coalesce(tostring(A.UPN), tostring(A.UserPrincipalName),
+                          tostring(A.Name), tostring(A.ObjectId),
+                          tostring(A.ApplicationName))
+| mv-expand Target = parse_json(tostring(P.TargetObjectIds))
+| summarize Devices    = dcount(tostring(Target)),
+            Operations = make_set(OperationName),
+            FirstSeen  = min(TimeGenerated),
+            LastSeen   = max(TimeGenerated)
+    by Actor, ActorType = tostring(A.ActorType), Hour = bin(TimeGenerated, BinSize)
+| where Devices >= Threshold
+| order by Devices desc
