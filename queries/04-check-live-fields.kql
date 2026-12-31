@@ -1,0 +1,15 @@
+// Title:   Check the live fields the wipe query depends on
+// Author:  Samuel Kamure (XorMeIn)
+// Purpose: Show, from real events, the ResultType values and the Actor keys, so the
+//          filters in 02-intune-wipe-burst.kql can be confirmed against your tenant.
+// Use:     Make a harmless change in Intune (for example rename a test policy), wait
+//          15 to 30 minutes, then run this. Do not wipe a real device to test.
+IntuneAuditLogs
+| where TimeGenerated > ago(7d)
+| extend P = parse_json(Properties)
+| extend A = parse_json(tostring(P.Actor))
+| project TimeGenerated, OperationName, ResultType,
+          ActorType = tostring(A.ActorType),
+          ActorKeys = bag_keys(A),
+          Actor     = A
+| order by TimeGenerated desc
